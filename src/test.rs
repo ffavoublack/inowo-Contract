@@ -4934,3 +4934,108 @@ fn test_is_ticket_valid_returns_false_for_refunded_ticket() {
 
     assert!(!client.is_ticket_valid(&event_id, &ticket_id));
 }
+
+#[test]
+fn test_end_event_cannot_be_called_after_cancel_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, _, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+
+    let event_id = create_test_event(&env, &client, &organizer);
+    client.cancel_event(&organizer, &event_id);
+
+    let result = client.try_end_event(&organizer, &event_id);
+    assert_eq!(result.err(), Some(Ok(Error::EventNotActive)));
+}
+
+#[test]
+fn test_cancel_event_cannot_be_called_after_end_event() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, _, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+
+    let event_id = create_test_event(&env, &client, &organizer);
+    client.end_event(&organizer, &event_id);
+
+    let result = client.try_cancel_event(&organizer, &event_id);
+    assert_eq!(result.err(), Some(Ok(Error::EventNotActive)));
+}
+
+#[test]
+fn test_organizer_events_and_stats_agree_past_single_page() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, _, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+
+    for _ in 0..60 {
+        create_test_event(&env, &client, &organizer);
+    }
+
+    let stats = client.get_organizer_stats(&organizer);
+    assert_eq!(stats.events_created, 60);
+
+    let first_page = client.get_organizer_events(&organizer, &0, &50);
+    let second_page = client.get_organizer_events(&organizer, &50, &50);
+
+    assert_eq!(first_page.len(), 50);
+    assert_eq!(second_page.len(), 10);
+
+    let mut seen: StdVec<u32> = StdVec::new();
+    for id in first_page.iter().chain(second_page.iter()) {
+        assert!(!seen.contains(&id), "duplicate event id {id}");
+        seen.push(id);
+    }
+    assert_eq!(seen.len(), 60);
+}
+
+#[test]
+fn test_tickets_by_owner_agree_past_single_page() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, token_admin, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+    let buyer = Address::generate(&env);
+    token_admin.mint(&buyer, &1_000_000_000_i128);
+
+    let event_id = client.create_event(
+        &organizer,
+        &String::from_str(&env, "Big Sale"),
+        &String::from_str(&env, "Plenty of tickets"),
+        &String::from_str(&env, "Online"),
+        &1_750_000_000_u64,
+        &1_000_000_000_i128,
+        &1_700_000_000_u64,
+        &vec![
+            &env,
+            TierInput {
+                name: String::from_str(&env, "General"),
+                price: 1_000_000_i128,
+                supply_cap: 60,
+            },
+        ],
+    );
+
+    for _ in 0..55 {
+        client.buy_ticket(&buyer, &event_id, &0);
+    }
+
+    let first_page = client.get_tickets_by_owner(&event_id, &buyer, &0, &50);
+    let second_page = client.get_tickets_by_owner(&event_id, &buyer, &50, &50);
+
+    assert_eq!(first_page.len(), 50);
+    assert_eq!(second_page.len(), 5);
+
+    let mut seen: StdVec<u32> = StdVec::new();
+    for id in first_page.iter().chain(second_page.iter()) {
+        assert!(!seen.contains(&id), "duplicate ticket id {id}");
+        seen.push(id);
+    }
+    assert_eq!(seen.len(), 55);
+}
