@@ -3371,6 +3371,46 @@ fn test_expire_event_on_ended_or_cancelled_event_fails() {
 }
 
 #[test]
+fn test_expire_event_twice_fails_with_event_not_active() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, _, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+    let event_id = create_test_event(&env, &client, &organizer);
+
+    env.ledger().set_timestamp(1_700_000_001);
+    client.expire_event(&event_id);
+
+    assert_eq!(
+        client.try_expire_event(&event_id).err(),
+        Some(Ok(Error::EventNotActive))
+    );
+    // The rejected second attempt changed nothing.
+    assert_eq!(client.get_event(&event_id).status, EventStatus::Cancelled);
+    assert_eq!(client.get_organizer_stats(&organizer).events_cancelled, 1);
+}
+
+#[test]
+fn test_expire_event_after_manual_cancel_fails_with_event_not_active() {
+    let env = Env::default();
+    env.mock_all_auths();
+
+    let (_, _, _, client) = setup(&env);
+    let organizer = Address::generate(&env);
+    let event_id = create_test_event(&env, &client, &organizer);
+    client.cancel_event(&organizer, &event_id);
+
+    env.ledger().set_timestamp(1_700_000_001);
+    assert_eq!(
+        client.try_expire_event(&event_id).err(),
+        Some(Ok(Error::EventNotActive))
+    );
+    assert_eq!(client.get_event(&event_id).status, EventStatus::Cancelled);
+    assert_eq!(client.get_organizer_stats(&organizer).events_cancelled, 1);
+}
+
+#[test]
 fn test_expire_nonexistent_event_fails() {
     let env = Env::default();
     env.mock_all_auths();
